@@ -854,50 +854,89 @@ let last=performance.now();
 // VR (WebXR). `cam` stays the game's aiming camera and is synced to the headset; `vcam` renders from the rig.
 R.xr.enabled=true;
 const rig=new T.Group(),vcam=new T.PerspectiveCamera(75,1,.05,200);scene.add(rig);rig.add(vcam);
-const UP=V(0,1,0),SWING=1.5;let vrYaw=0,snapped=false,lastHead=null,panelKey='';
-const xrH=[0,1].map(()=>({prev:[],last:null,speed:0,src:null,hitAt:new Map(),ray:new T.Ray()}));
+const UP=V(0,1,0),POWERS=['light','fire','str','earth','volt'],PNAMES=['Light','Fire','Strength','Earth','Lightning'],
+ VTINT={light:0xffe680,fire:0xff5a10,str:0xc9d2e0,earth:0x8a6a48,volt:0x9ae8ff};
+let vrYaw=0,bodyYaw=0,walk=0,snapped=false,lastHead=null,boardKey='',page='main',wheel=null,xUsed=true,ult=false,shieldUp=false,grab=null,charge=0;
+const bolts=[],xrH=[0,1].map(()=>({prev:[],last:null,speed:0,src:null,down:[],hitAt:new Map()}));
 const fingers=hands.map(h=>[-.06,-.02,.02,.06].map(x=>mesh(box,lam(0xd9a07a),x,0,-.15,.033,.04,.13,h)));
-const rays=hands.map(h=>{const m=mesh(box,shine(0xffd84a),0,0,-1.3,.004,.004,2.4,h);m.visible=false;return m});
-fingers.flat().concat(rays).forEach(m=>m.visible=false);
-const hpBar=mesh(box,shine(0xff3020),0,.13,0,.2,.02,.02,hands[0]);hpBar.visible=false;
-const pc=document.createElement('canvas');pc.width=pc.height=512;const ptex=new T.CanvasTexture(pc);
-const vrBoard=new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({map:ptex,depthTest:false,fog:false,toneMapped:false,transparent:true}));vrBoard.renderOrder=999;vrBoard.visible=false;scene.add(vrBoard);
+const rays=hands.map(h=>mesh(box,shine(0xffd84a),0,0,-1.3,.004,.004,2.4,h));
+const hpBar=mesh(box,shine(0xff3020),0,.13,0,.2,.02,.02,hands[0]);
+const shield=mesh(new T.CircleGeometry(.38,32),shine(0x7ad0ff,.3),0,0,-.25,1,1,1,hands[0]);
+const vrOrb=mesh(ball,shine(0xffffff,.85),0,0,-.2,.05,.05,.05,hands[1]);
+const extras=[...fingers.flat(),...rays,hpBar,shield,vrOrb];extras.forEach(m=>m.visible=false);
+// visible player body
+const you=new T.Group();scene.add(you);you.visible=false;
+const part=(c,sx,sy,sz)=>mesh(box,lam(c),0,0,0,sx,sy,sz,you);
+const vrTorso=part(0x2f5fb3,.4,.46,.2),hips=part(0x4a3a20,.34,.14,.2),legs=[0,1].map(()=>part(0x222a3a,.14,1,.15)),
+ feet=[0,1].map(()=>part(0x3a2616,.15,.09,.28)),arms=[0,1].map(()=>part(0x2f5fb3,.09,1,.09));
+function limb(m,a,b){m.position.copy(a).add(b).multiplyScalar(.5);m.scale.y=a.distanceTo(b);m.quaternion.setFromUnitVectors(UP,b.clone().sub(a).normalize())}
+const canvasPlane=size=>{const c=document.createElement('canvas');c.width=c.height=512;const t=new T.CanvasTexture(c),
+ m=new T.Mesh(new T.PlaneGeometry(size,size),new T.MeshBasicMaterial({map:t,depthTest:false,fog:false,toneMapped:false,transparent:true}));
+ m.renderOrder=999;m.visible=false;scene.add(m);m.g=c.getContext('2d');m.t=t;return m};
+const vrBoard=canvasPlane(1),vrWheel=canvasPlane(.6);
 lock=(f=>()=>{if(!R.xr.isPresenting)f()})(lock);
+hurt=(f=>(n,from,...a)=>{if(shieldUp&&from&&V(from.x-P.pos.x,0,from.z-P.pos.z).normalize().dot(fwd())>.2){buzz(xrH[0]);return}f(n,from,...a)})(hurt);
+settings=(f=>()=>{f();if(!MOBILE)$('menu').insertAdjacentHTML('beforeend','<p>PC controls: WASD move, mouse or arrows look, Space jump, Q dash, Z X C V abilities, click or F punch, P pause.</p>')})(settings);
+S.vrturn??=1;
 async function enterVR(){
  try{if(!navigator.xr)throw 0;
   const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
   audio();R.xr.setReferenceSpaceType('local-floor');await R.xr.setSession(s);
   MOBILE=false;const d=$('device');if(d)d.remove();
-  vrYaw=0;lastHead=null;panelKey='';xrH.forEach(h=>{h.prev=[];h.last=null});
-  rig.add(fists);hands.forEach(h=>h.scale.setScalar(.7));hands[1].add(blade);
+  vrYaw=0;lastHead=null;boardKey='';page='main';wheel=null;xrH.forEach(h=>{h.prev=[];h.down=[];h.last=null});
+  rig.add(fists);hands.forEach(h=>{h.scale.setScalar(.7);h.children[0].visible=false});hands[1].add(blade);
   fingers.flat().forEach(m=>m.visible=true);hpBar.visible=true;
-  s.addEventListener('end',()=>{cam.add(fists);cam.add(blade);hands.forEach(h=>{h.scale.setScalar(1);h.quaternion.identity();h.visible=true});
-   fingers.flat().concat(rays).forEach(m=>m.visible=false);hpBar.visible=vrBoard.visible=false;mainMenu()});
+  s.addEventListener('end',()=>{cam.add(fists);cam.add(blade);hands.forEach(h=>{h.scale.setScalar(1);h.quaternion.identity();h.visible=h.children[0].visible=true});
+   extras.forEach(m=>m.visible=false);you.visible=vrBoard.visible=vrWheel.visible=shieldUp=false;drop(0);bolts.splice(0).forEach(b=>scene.remove(b.m));keys={};mainMenu()});
  }catch(e){const m=$('vrmsg');if(m)m.textContent='VR could not start. Open this over HTTPS in a headset browser.'}
 }
+const go=p=>()=>{page=p},vrBack=['Back',go('main')];
 function vrRows(){
  if(me)return[['Respawn',()=>{start();pick()}],['Change power',()=>start()]];
- if(power)return[['Resume',resume]];
- return[['Light','light'],['Fire','fire'],['Strength','str'],['Earth','earth'],['Lightning','volt']].map(([n,p])=>[n,()=>pick(p)])
-  .concat([['Map: '+userMap,()=>{const k=Object.keys(MAPS);userMap=k[(k.indexOf(userMap)+1)%k.length];loadMap(userMap)}]]);
+ if(page=='arena')return Object.keys(MAPS).map(k=>[k+(k==userMap?' ✓':''),()=>{userMap=k;loadMap(k);if(power)start();page='main'}]).concat([vrBack]);
+ if(page=='dex'){const k=Object.keys(KINDS).filter(k=>killed[k]);return(k.length?k.map(k=>[`${KINDS[k].name}: ${KINDS[k].hp} HP, ${KINDS[k].dmg} dmg`]):[['Kill a demon to add it']]).concat([vrBack])}
+ if(page=='settings')return[['Turning: '+(S.vrturn?'Smooth':'Snap 45°'),()=>{S.vrturn^=1;apply()}],
+  ['Blood & gore: '+(['Off','Low','Medium','High','Extreme'][[0,.3,.7,1,1.6].indexOf(S.gore)]||S.gore),()=>{const v=[0,.3,.7,1,1.6];S.gore=v[(v.indexOf(S.gore)+1)%5];apply()}],['VR controls',go('controls')],vrBack];
+ if(page=='controls')return['Left stick: move | Right stick: turn','Stick up or A: jump | B: dash','Swing: punch | R trigger: bolt','L trigger: shield | R grip: grab/charge','X: ability | X + trigger: next','A + trigger: ability 3 | Hold Y: wheel','L grip + R stick: switch power','Both hands up: ultimate'].map(t=>[t]).concat([['Back',go('settings')]]);
+ const extra=[['Settings',go('settings')],['Demon Index',go('dex')],['Arena select',go('arena')]];
+ if(power)return[['Resume',resume],...extra,['Change power',()=>start()]];
+ return POWERS.map((p,i)=>[PNAMES[i],()=>pick(p)]).concat(extra);
 }
-function vrPanel(head,dir){
- if(playing){vrBoard.visible=false;panelKey='';return}
- const rows=vrRows(),key=rows.map(r=>r[0]).join();
- if(key!=panelKey){panelKey=key;const g=pc.getContext('2d');g.clearRect(0,0,512,512);g.font='bold 40px sans-serif';g.textAlign='center';g.textBaseline='middle';
-  rows.forEach(([n],i)=>{g.fillStyle='#151a30';g.fillRect(6,i*85+4,500,77);g.fillStyle='#ffd84a';g.fillText(n,256,i*85+43)});ptex.needsUpdate=true;
-  vrBoard.position.copy(head).addScaledVector(dir.clone().setY(0).normalize(),1.6);vrBoard.lookAt(head);vrBoard.updateMatrixWorld()}
+function vrMenu(head,dir){
+ if(playing){vrBoard.visible=false;boardKey='';page='main';return}
+ const rows=vrRows(),key=rows.map(r=>r[0]).join(),g=vrBoard.g,h=Math.min(80,512/rows.length);
+ if(key!=boardKey){if(!vrBoard.visible){vrBoard.position.copy(head).addScaledVector(dir.clone().setY(0).normalize(),1.5);vrBoard.lookAt(head);vrBoard.updateMatrixWorld()}
+  boardKey=key;g.clearRect(0,0,512,512);g.textAlign='center';g.textBaseline='middle';
+  rows.forEach(([n],i)=>{g.fillStyle='#151a30';g.fillRect(6,i*h+3,500,h-6);g.fillStyle='#ffd84a';g.font=`bold ${Math.min(34,h*.5)}px sans-serif`;g.fillText(n,256,i*h+h/2,480)});vrBoard.t.needsUpdate=true}
  vrBoard.visible=true;
 }
+function openWheel(type,at,head){wheel={type,sel:-1,drawn:null,labels:type=='cast'?NAMES:PNAMES};vrWheel.position.copy(at).y+=.08;vrWheel.lookAt(head);vrWheel.updateMatrixWorld();vrWheel.visible=true}
+function drawWheel(){
+ if(wheel.drawn===wheel.sel)return;wheel.drawn=wheel.sel;const g=vrWheel.g,n=wheel.labels.length,a=6.283/n;g.clearRect(0,0,512,512);g.textAlign='center';g.textBaseline='middle';g.font='bold 25px sans-serif';
+ wheel.labels.forEach((t,i)=>{const m=i*a-1.571;g.beginPath();g.moveTo(256,256);g.arc(256,256,250,m-a/2+.02,m+a/2-.02);g.fillStyle=i==wheel.sel?'#ffd84a':'#151a30dd';g.fill();
+  g.fillStyle=i==wheel.sel?'#151a30':'#ffd84a';g.fillText(t,256+Math.cos(m)*165,256+Math.sin(m)*165,170)});vrWheel.t.needsUpdate=true;
+}
+const sector=(x,y,n)=>Math.round(Math.atan2(x,y)/(6.283/n)+n)%n;
+function shoot(from,dir,big){
+ const r=big?.1+big*.2:.08,m=mesh(ball,shine(VTINT[power],.95),from.x,from.y,from.z,r,r,r);
+ bolts.push({m,v:dir.clone().multiplyScalar(big?18:35),t:0,r,big});sfx(power=='volt'?'zap':'punch');
+}
+function moveBolts(dt){for(let i=bolts.length;i--;){const b=bolts[i],p=b.m.position;b.t+=dt;if(b.big)b.v.y-=9*dt;p.addScaledVector(b.v,dt);
+ const e=alive().find(e=>e.b.pts.some(q=>q.p.distanceTo(p)<.3*(e.b.sc||1)+b.r));
+ if(e||b.t>2||p.y<0){const dmg=b.big?40+80*b.big:22;
+  if(b.big){boomZ(p.clone(),1+b.big);alive().forEach(f=>{if(f.pos.distanceTo(p)<1.5+2*b.big)damage(f,dmg,p.clone(),.2)})}
+  else if(e){damage(e,dmg,P.pos,.08);if(power=='fire')e.burn=2;if(power=='volt')stun(e,.5)}
+  scene.remove(b.m);bolts.splice(i,1)}}}
+function drop(speed){if(!grab)return;const e=grab;grab=null;e.held=0;e.pos.y=0;if(speed>1.5&&!e.dead)damage(e,90,P.pos,.3)}
 function vrPunch(h,i){
- if(me||act||dash||!playing||h.speed<SWING)return;
- const fist=new T.Box3().setFromObject(hands[i].children[1]),blade_=sword&&i==1;
- if(blade_){if(swing<=0){slash();buzz(h)}return}
- for(const e of foes){if(e.dead||clock-(h.hitAt.get(e)||-9)<.4)continue;
-  const sc=e.b.sc||1,pts=e.b.pts.map(q=>q.p),torso=new T.Box3().setFromPoints(pts).expandByScalar(.18*sc),head=new T.Box3().setFromPoints([pts[0]]).expandByScalar(.24*sc);
-  const onHead=fist.intersectsBox(head);if(!onHead&&!fist.intersectsBox(torso))continue;
+ if(h.speed<1.5||grab)return;
+ if(sword&&i==1){if(swing<=0){slash();buzz(h)}return}
+ const fist=new T.Box3().setFromObject(hands[i].children[1]);
+ for(const e of alive()){if(clock-(h.hitAt.get(e)||-9)<.4)continue;
+  const sc=e.b.sc||1,pts=e.b.pts.map(q=>q.p),chest=new T.Box3().setFromPoints(pts).expandByScalar(.18*sc),head=new T.Box3().setFromPoints([pts[0]]).expandByScalar(.24*sc);
+  const onHead=fist.intersectsBox(head);if(!onHead&&!fist.intersectsBox(chest))continue;
   h.hitAt.set(e,clock);const n=power=='str'?60:34;onHead?headshot(e,n,P.pos,.14):damage(e,n,P.pos,.12);
-  if(power=='fire')e.burn=2;if(power=='volt')stun(e,1.2);sfx('punch');buzz(h);break}
+  if(power=='fire')e.burn=2;if(power=='volt'){stun(e,1.2);boomZ(e.b.pts[1].p.clone(),.9)}sfx('punch');buzz(h);break}
 }
 function buzz(h){const a=h.src&&h.src.gamepad&&h.src.gamepad.hapticActuators;if(a&&a[0])a[0].pulse(.9,80)}
 function vrFrame(dt,frame){
@@ -905,31 +944,71 @@ function vrFrame(dt,frame){
  const hp=view.transform.position,o=view.transform.orientation,hq=new T.Quaternion(o.x,o.y,o.z,o.w),local=V(hp.x,0,hp.z);
  const pads=[null,null];for(const s of frame.session.inputSources)if(s.gamepad&&s.gripSpace)pads[s.handedness=='left'?0:1]=s;
  const free=playing&&!me&&!act&&!dash,ax=i=>pads[i]?[pads[i].gamepad.axes[2]||0,pads[i].gamepad.axes[3]||0]:[0,0];
- const turn=ax(1)[0];if(Math.abs(turn)>.7&&!snapped){vrYaw-=Math.sign(turn)*Math.PI/4;snapped=true}else if(Math.abs(turn)<.3)snapped=false;
+ const[rx,ry]=ax(1),switching=wheel&&wheel.type=='power';
+ if(!switching){if(S.vrturn){if(Math.abs(rx)>.2)vrYaw-=Math.sign(rx)*(Math.abs(rx)-.2)*3.2*dt}
+  else if(Math.abs(rx)>.7&&!snapped){vrYaw-=Math.sign(rx)*Math.PI/4;snapped=true}else if(Math.abs(rx)<.3)snapped=false}
  const q=new T.Quaternion().setFromAxisAngle(UP,vrYaw).multiply(hq),dir=V(0,0,-1).applyQuaternion(q);
  yaw=Math.atan2(-dir.x,-dir.z);pitch=Math.asin(Math.max(-1,Math.min(1,dir.y)));
- if(free){ // room-scale steps plus left stick
-  if(lastHead)P.pos.add(local.clone().sub(lastHead).applyAxisAngle(UP,vrYaw));
-  const[x,y]=ax(0);if(Math.hypot(x,y)>.15)P.pos.addScaledVector(V(x,0,y).clampLength(0,1).applyAxisAngle(UP,yaw),9*dt);
+ let moving=0;
+ if(free){if(lastHead)P.pos.add(local.clone().sub(lastHead).applyAxisAngle(UP,vrYaw));
+  const[x,y]=ax(0);moving=Math.hypot(x,y)>.15?Math.min(1,Math.hypot(x,y)):0;if(moving)P.pos.addScaledVector(V(x,0,y).clampLength(0,1).applyAxisAngle(UP,yaw),9*dt);
   collide(P.pos,.5,P.pos.y)}
  lastHead=local;
  const off=local.clone().applyAxisAngle(UP,vrYaw);rig.rotation.y=vrYaw;rig.position.set(P.pos.x-off.x,P.pos.y,P.pos.z-off.z);
  cam.position.set(P.pos.x,P.pos.y+hp.y,P.pos.z);cam.quaternion.copy(q);cam.updateMatrixWorld(true);
  fists.position.set(0,0,0);fists.rotation.set(0,0,0);fists.visible=true;blade.position.set(0,0,-.12);blade.rotation.set(-Math.PI/2,0,0);
  hpBar.scale.x=Math.max(.001,.2*P.hp/100);
- vrPanel(cam.position,dir);rig.updateMatrixWorld(true);
- xrH.forEach((h,i)=>{const s=h.src=pads[i],hand=hands[i];
-  const grip=s&&frame.getPose(s.gripSpace,ref),aimP=s&&frame.getPose(s.targetRaySpace,ref);
-  hand.visible=!!grip;rays[i].visible=vrBoard.visible&&!!grip;if(!grip){h.last=null;return}
-  hand.position.copy(grip.transform.position);if(aimP)hand.quaternion.copy(aimP.transform.orientation);
+ // body follows the head with a slight lag
+ bodyYaw+=Math.atan2(Math.sin(yaw-bodyYaw),Math.cos(yaw-bodyYaw))*Math.min(1,dt*8);walk+=dt*11*moving;
+ you.visible=!me&&!!power;you.position.copy(P.pos);you.rotation.y=bodyYaw;
+ const chest=Math.max(.6,hp.y-.42),hipY=chest-.3;vrTorso.position.set(0,chest,.14);hips.position.set(0,hipY,.14);
+ legs.forEach((l,i)=>{const s=(i?1:-1),z=Math.sin(walk)*.25*s*moving,foot=V(s*.11,.06,.12+z);limb(l,V(s*.1,hipY,.14),foot);feet[i].position.copy(foot).z-=.06});
+ vrMenu(cam.position,dir);rig.updateMatrixWorld(true);you.updateMatrixWorld(true);
+ const at=[null,null],aim=[null,null];
+ xrH.forEach((h,i)=>{const s=h.src=pads[i],hand=hands[i],grip=s&&frame.getPose(s.gripSpace,ref),ray=s&&frame.getPose(s.targetRaySpace,ref);
+  h.prev=h.down;hand.visible=arms[i].visible=!!grip;rays[i].visible=!!grip&&(vrBoard.visible||(i==1&&!!wheel&&wheel.type=='cast'));
+  if(!grip){h.last=null;h.down=[];return}
+  hand.position.copy(grip.transform.position);if(ray)hand.quaternion.copy(ray.transform.orientation);
   h.speed=h.last?hand.position.distanceTo(h.last)/Math.max(dt,.001):0;h.last=hand.position.clone();
-  const down=s.gamepad.buttons.map(b=>b.pressed),press=k=>down[k]&&!h.prev[k],fist=down[0];
-  fingers[i].forEach(f=>{f.position.set(f.position.x,fist?-.07:0,fist?-.08:-.15);f.rotation.x=fist?-1.5:0});
-  hand.updateMatrixWorld(true);
-  if(vrBoard.visible){if(press(0)){const wq=hand.getWorldQuaternion(new T.Quaternion()),ray=new T.Raycaster(hand.getWorldPosition(V()),V(0,0,-1).applyQuaternion(wq)),x=ray.intersectObject(vrBoard)[0];
-     const row=x&&vrRows()[Math.floor((1-x.uv.y)*512/85)];if(row){row[1]();buzz(h)}}}
-  else{if(press(5))cast(i?2:0);if(press(4))cast(i?3:1);if(fist)vrPunch(h,i)}
-  h.prev=down});
+  h.down=s.gamepad.buttons.map(b=>b.pressed);hand.updateMatrixWorld(true);
+  at[i]=hand.getWorldPosition(V());aim[i]=V(0,0,-1).applyQuaternion(hand.getWorldQuaternion(new T.Quaternion()));
+  limb(arms[i],V(i?.22:-.22,chest+.18,.13),you.worldToLocal(at[i].clone()));
+  const fist=h.down[0]||h.down[1]||h.speed>1;fingers[i].forEach(f=>{f.position.y=fist?-.07:0;f.position.z=fist?-.08:-.15;f.rotation.x=fist?-1.5:0})});
+ const[L,Rt]=xrH,is=(h,k)=>!!h.down[k],press=(h,k)=>is(h,k)&&!h.prev[k],rel=(h,k)=>!is(h,k)&&!!h.prev[k];
+ shieldUp=false;shield.visible=vrOrb.visible=false;
+ if(vrBoard.visible){keys.Space=0;wheel=null;vrWheel.visible=false;
+  if(press(Rt,0)&&at[1]){const x=new T.Raycaster(at[1],aim[1]).intersectObject(vrBoard)[0];if(x){const rows=vrRows(),r=rows[Math.floor((1-x.uv.y)*512/Math.min(80,512/rows.length))];if(r&&r[1]){r[1]();boardKey='';buzz(Rt)}}}
+  return}
+ if(press(L,12)||press(L,3)){wheel=null;vrWheel.visible=false;keys.Space=0;drop(0);pause();return}
+ if(me||!playing){drop(0);keys.Space=0;wheel=null;vrWheel.visible=false;return}
+ moveBolts(dt);
+ const volt=power=='volt',trig=is(L,0)||is(Rt,0),trigNew=press(L,0)||press(Rt,0),
+  raised=at[0]&&at[1]&&at.every(p=>p.y>cam.position.y+.15),squeeze=is(L,0)&&is(Rt,0)&&is(L,1)&&is(Rt,1);
+ if(raised||squeeze){if(!ult){ult=true;cast(3);xrH.forEach(buzz)}wheel=null;vrWheel.visible=false;xUsed=true;charge=0;keys.Space=0;return}
+ ult=false;
+ // wheels
+ if(!wheel&&at[0]){if(press(L,5))openWheel('cast',at[0],cam.position);else if(press(L,1))openWheel('power',at[0],cam.position)}
+ if(wheel){
+  if(wheel.type=='cast'){const x=aim[1]&&new T.Raycaster(at[1],aim[1]).intersectObject(vrWheel)[0];wheel.sel=x&&Math.hypot(x.uv.x-.5,x.uv.y-.5)>.08?sector(x.uv.x-.5,x.uv.y-.5,4):-1}
+  else if(Math.hypot(rx,ry)>.5)wheel.sel=sector(rx,-ry,5);
+  drawWheel();
+  if(!is(L,wheel.type=='cast'?5:1)){const{type,sel}=wheel;wheel=null;vrWheel.visible=false;if(sel>=0){if(type=='cast')cast(sel);else if(POWERS[sel]!=power){drop(0);pick(POWERS[sel])}}}
+ }
+ if(press(L,4))xUsed=false;
+ if(is(L,4)&&!xUsed&&trig){cast(volt?2:1);xUsed=true}
+ if(rel(L,4)&&!xUsed){cast(volt?1:0);xUsed=true}
+ if((press(Rt,4)&&trig)||(is(Rt,4)&&trigNew))cast(2);
+ keys.Space=!wheel&&!trig&&(is(Rt,4)||(ry<-.75&&Math.abs(rx)<.5))?1:0;
+ if(press(Rt,5)){if(volt)cast(0);else keys.KeyQ=1}
+ const modifier=is(L,4)||is(Rt,4)||!!wheel;
+ shieldUp=shield.visible=is(L,0)&&!modifier;
+ if(press(Rt,0)&&!modifier&&at[1]){if(sword)slash();else if(!(Rt.cool>clock)){Rt.cool=clock+.35;shoot(at[1],aim[1]);buzz(Rt)}}
+ // right grip: grab a nearby demon, otherwise charge a heavy throwable
+ if(press(Rt,1)&&at[1]){grab=alive().find(e=>(e.b.sc||1)<2&&e.b.pts[1].p.distanceTo(at[1])<.8)||null;if(grab){grab.held=1;buzz(Rt)}else charge=.01}
+ if(grab){if(grab.dead||!is(Rt,1))drop(Rt.speed);else{grab.pos.copy(at[1]).y-=1.2*(grab.b.sc||1);pose(grab.b,grab.pos,grab.yaw,0);draw(grab.b)}}
+ else if(charge){if(is(Rt,1)){charge=Math.min(1,charge+dt/1.2);vrOrb.visible=true;vrOrb.scale.setScalar(.05+charge*.15);vrOrb.material.color.set(VTINT[power])}
+  else{if(at[1])shoot(at[1],aim[1],charge);charge=0;buzz(Rt)}}
+ if(!wheel)xrH.forEach((h,i)=>{if(at[i])vrPunch(h,i)});
 }
 function loop(now,frame){fpsN++;const dt=Math.min(.033,Math.max(0,(now-last)/1000||0));last=now;sky(dt);fists.visible=!!power&&!me;$('menu').classList.toggle('main',!power);document.body.classList.toggle('play',playing&&!me);if(P){if(playing||(me&&power))update(dt);else if(!power){if(!R.xr.isPresenting)attract(dt);foes.forEach(e=>{pose(e.b,e.pos,0,0);draw(e.b)})}hud()}if(frame&&R.xr.isPresenting)vrFrame(dt,frame);R.render(scene,R.xr.isPresenting?vcam:cam)}
 R.setAnimationLoop(loop);
