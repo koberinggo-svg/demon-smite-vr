@@ -865,12 +865,22 @@ const hpBar=mesh(box,shine(0xff3020),0,.13,0,.2,.02,.02,hands[0]);
 const shield=mesh(new T.CircleGeometry(.38,32),shine(0x7ad0ff,.3),0,0,-.25,1,1,1,hands[0]);
 const vrOrb=mesh(ball,shine(0xffffff,.85),0,0,-.2,.05,.05,.05,hands[1]);
 const extras=[...fingers.flat(),...rays,hpBar,shield,vrOrb];extras.forEach(m=>m.visible=false);
-// visible player body
-const you=new T.Group();scene.add(you);you.visible=false;
-const part=(c,sx,sy,sz)=>mesh(box,lam(c),0,0,0,sx,sy,sz,you);
-const vrTorso=part(0x2f5fb3,.4,.46,.2),hips=part(0x4a3a20,.34,.14,.2),legs=[0,1].map(()=>part(0x222a3a,.14,1,.15)),
- feet=[0,1].map(()=>part(0x3a2616,.15,.09,.28)),arms=[0,1].map(()=>part(0x2f5fb3,.09,1,.09));
+// visible VR player body: separate, jointed parts so nothing overlaps
 function limb(m,a,b){m.position.copy(a).add(b).multiplyScalar(.5);m.scale.y=a.distanceTo(b);m.quaternion.setFromUnitVectors(UP,b.clone().sub(a).normalize())}
+function makeMan(parent){const g=new T.Group();parent.add(g);const part=(c,x,y,z,geo=box)=>mesh(geo,lam(c),0,0,0,x,y,z,g),skin=0xd9a07a,shirt=0x2f5fb3,pants=0x222a3a;
+ return{g,head:part(skin,.13,.15,.13,ball),neck:part(skin,.09,.08,.09),torso:part(shirt,.36,1,.2),hips:part(0x4a3a20,.32,.12,.19),
+  side:[-1,1].map(s=>({s,upper:part(shirt,.085,1,.085),fore:part(skin,.07,1,.07),hand:part(skin,.09,.09,.11),thigh:part(pants,.13,1,.14),shin:part(pants,.11,1,.12),foot:part(0x3a2616,.13,.08,.25)}))}}
+function poseMan(m,base,yw,headPos,hnd,walking){
+ const h=Math.max(1,Math.min(2.1,headPos.y-base.y)),at=(x,y,z)=>V(x,y,z).applyAxisAngle(UP,yw).add(base),top=h-.24,hip=h*.5;
+ m.head.position.copy(headPos);m.neck.position.copy(at(0,h-.19,.07));m.torso.position.copy(at(0,(top+hip)/2,.09));m.torso.scale.y=top-hip;m.hips.position.copy(at(0,hip-.07,.09));
+ m.head.rotation.y=m.neck.rotation.y=m.torso.rotation.y=m.hips.rotation.y=yw;
+ m.side.forEach((a,i)=>{const s=a.s,sw=Math.sin(walk)*.22*s*walking,hipP=at(s*.1,hip-.1,.09),knee=at(s*.12,hip*.5,.05+sw*.5),foot=at(s*.12,.05,.09+sw);
+  limb(a.thigh,hipP,knee);limb(a.shin,knee,foot);a.foot.position.copy(foot).add(V(0,0,-.06).applyAxisAngle(UP,yw));a.foot.rotation.y=yw;
+  const sh=at(s*.25,top-.05,.09),l=(hnd[i]?hnd[i].clone():at(s*.34,hip,0)).sub(base).applyAxisAngle(UP,-yw);
+  if(Math.abs(l.x)<.26&&l.y<top&&l.y>hip-.1&&l.z>-.14&&l.z<.3)l.z=-.14; // keep hands out of the chest
+  const hand=at(l.x,l.y,l.z),elbow=sh.clone().lerp(hand,.5).add(V(s*.13,-.08,.06).applyAxisAngle(UP,yw));
+  limb(a.upper,sh,elbow);limb(a.fore,elbow,hand);a.hand.position.copy(hand);a.hand.rotation.y=yw})}
+const you=makeMan(scene);you.g.visible=false;you.head.visible=you.neck.visible=false;you.side.forEach(a=>a.hand.visible=false);
 const canvasPlane=size=>{const c=document.createElement('canvas');c.width=c.height=512;const t=new T.CanvasTexture(c),
  m=new T.Mesh(new T.PlaneGeometry(size,size),new T.MeshBasicMaterial({map:t,depthTest:false,fog:false,toneMapped:false,transparent:true}));
  m.renderOrder=999;m.visible=false;scene.add(m);m.g=c.getContext('2d');m.t=t;return m};
@@ -888,7 +898,7 @@ async function enterVR(){
   rig.add(fists);hands.forEach(h=>{h.scale.setScalar(.7);h.children[0].visible=false});hands[1].add(blade);
   fingers.flat().forEach(m=>m.visible=true);hpBar.visible=true;
   s.addEventListener('end',()=>{cam.add(fists);cam.add(blade);hands.forEach(h=>{h.scale.setScalar(1);h.quaternion.identity();h.visible=h.children[0].visible=true});
-   extras.forEach(m=>m.visible=false);pad.visible=you.visible=vrBoard.visible=vrWheel.visible=shieldUp=false;drop(0);bolts.splice(0).forEach(b=>scene.remove(b.m));keys={};mainMenu()});
+   extras.forEach(m=>m.visible=false);pad.visible=you.g.visible=vrBoard.visible=vrWheel.visible=shieldUp=false;drop(0);bolts.splice(0).forEach(b=>scene.remove(b.m));keys={};mainMenu()});
  }catch(e){const m=$('vrmsg');if(m)m.textContent='VR could not start. Open this over HTTPS in a headset browser.'}
 }
 const go=p=>()=>{page=p},vrBack=['Back',go('main')];
@@ -964,20 +974,18 @@ function vrFrame(dt,frame){
  hpBar.scale.x=Math.max(.001,.2*P.hp/100);
  // body follows the head with a slight lag
  bodyYaw+=Math.atan2(Math.sin(yaw-bodyYaw),Math.cos(yaw-bodyYaw))*Math.min(1,dt*8);walk+=dt*11*moving;
- you.visible=!me&&!!power;you.position.copy(P.pos);you.rotation.y=bodyYaw;
- const chest=Math.max(.6,hp.y-.42),hipY=chest-.3;vrTorso.position.set(0,chest,.14);hips.position.set(0,hipY,.14);
- legs.forEach((l,i)=>{const s=(i?1:-1),z=Math.sin(walk)*.25*s*moving,foot=V(s*.11,.06,.12+z);limb(l,V(s*.1,hipY,.14),foot);feet[i].position.copy(foot).z-=.06});
- vrMenu(cam.position,dir);rig.updateMatrixWorld(true);you.updateMatrixWorld(true);
+ you.g.visible=!me&&!!power;
+ vrMenu(cam.position,dir);rig.updateMatrixWorld(true);
  const at=[null,null],aim=[null,null];
  xrH.forEach((h,i)=>{const s=h.src=pads[i],hand=hands[i],grip=s&&frame.getPose(s.gripSpace,ref),ray=s&&frame.getPose(s.targetRaySpace,ref);
-  h.prev=h.down;hand.visible=arms[i].visible=!!grip;rays[i].visible=!!grip&&(vrBoard.visible||(i==1&&!!wheel&&wheel.type=='cast'));
+  h.prev=h.down;hand.visible=!!grip;rays[i].visible=!!grip&&(vrBoard.visible||(i==1&&!!wheel&&wheel.type=='cast'));
   if(!grip){h.last=null;h.down=[];return}
   hand.position.copy(grip.transform.position);if(ray)hand.quaternion.copy(ray.transform.orientation);
   h.vel=h.last?hand.position.clone().sub(h.last).divideScalar(Math.max(dt,.001)).applyAxisAngle(UP,vrYaw):V();h.speed=h.last?hand.position.distanceTo(h.last)/Math.max(dt,.001):0;h.last=hand.position.clone();
   h.down=s.gamepad.buttons.map(b=>b.pressed);hand.updateMatrixWorld(true);
   at[i]=hand.getWorldPosition(V());aim[i]=V(0,0,-1).applyQuaternion(hand.getWorldQuaternion(new T.Quaternion()));
-  limb(arms[i],V(i?.22:-.22,chest+.18,.13),you.worldToLocal(at[i].clone()));
   const fist=h.down[0]||h.down[1]||h.speed>1;fingers[i].forEach(f=>{f.position.y=fist?-.07:0;f.position.z=fist?-.08:-.15;f.rotation.x=fist?-1.5:0})});
+ poseMan(you,P.pos,bodyYaw,cam.position,at,moving);
  const[L,Rt]=xrH,is=(h,k)=>!!h.down[k],press=(h,k)=>is(h,k)&&!h.prev[k],rel=(h,k)=>!is(h,k)&&!!h.prev[k];
  shieldUp=false;shield.visible=vrOrb.visible=false;
  if(vrBoard.visible){pad.visible=false;keys.Space=0;wheel=null;vrWheel.visible=false;
@@ -1090,19 +1098,24 @@ function wire(c){c.on('close',()=>{if(!net)return;const p=net.players[c.peer];if
  c.on('data',d=>{if(!net)return;
   if(d.t=='s'){const id=d.id||c.peer;if(net.host){d.id=id;send(d,c)}const p=net.players[id]||(net.players[id]=avatar(c));
    if(net.host&&net.mode=='pvp'&&d.down&&!p.down)point('Host');p.pos.fromArray(d.p);p.down=d.down;pose(p.b,p.pos,d.yaw+Math.PI,0);
-   if(d.vr)d.vr.forEach((a,i)=>p.b.pts[[0,3,4][i]].p.fromArray(a));if(d.down)p.b.pts.forEach(q=>q.p.y=p.pos.y+(q.p.y-p.pos.y)*.3);draw(p.b);
+   if(d.vr)d.vr.forEach((a,i)=>p.b.pts[[0,3,4][i]].p.fromArray(a));if(d.vr){p.man||(p.man=makeMan(p.b.g));[...p.b.limbs,p.b.head].forEach(m=>m.visible=false);const hn=[1,2].map(i=>V().fromArray(d.vr[i]));
+     poseMan(p.man,p.pos,d.yaw,p.b.pts[0].p,hn,0);p.man.g.scale.y=d.down?.3:1;p.b.pts[1].p.copy(p.man.torso.position)}
+   if(d.down)p.b.pts.forEach(q=>q.p.y=p.pos.y+(q.p.y-p.pos.y)*.3);draw(p.b);
    p.orbs.forEach((o,i)=>{o.position.copy(p.b.pts[3+i].p);o.material.color.set(VTINT[d.pw]||0xffffff)});p.bar.position.copy(p.b.pts[0].p).y+=.5;p.tag.set(String(d.nm||'Player').slice(0,12));p.tag.position.copy(p.bar.position).y+=.2;p.bar.scale.set(Math.max(.01,d.hp/100),.08,1)}
   if(d.t=='w'&&!net.host){net.map=d.map;const ids=new Set();for(const[id,k,x,y,z,yw,dead]of d.d){ids.add(id);let e=foes.find(f=>f.id==id);if(!e){if(dead)continue;spawn(k);e=foes[foes.length-1];e.id=id;e.pos.set(x,y,z)}
      if(dead&&!e.dead)localDamage(e,999,P.pos,.1);else if(!e.dead&&!e.held){e.pos.set(x,y,z);e.yaw=yw}}
     foes=foes.filter(e=>{if(ids.has(e.id))return true;scene.remove(e.b.g);return false})}
   if(d.t=='dmg'&&net.host){const e=foes.find(f=>f.id==d.id);if(e)damage(e,d.n,net.players[c.peer]?.pos||P.pos,.12)}
-  if(d.t=='hurt'&&(!d.to||d.to==(net.id||'host'))){const f=V().fromArray(d.f);if(net.mode=='pvp')P.pos.addScaledVector(P.pos.clone().sub(f).setY(0).normalize(),1);hurt(d.n,f)}
+  if(d.t=='hurt'&&(!d.to||d.to==(net.id||'host'))){const f=V().fromArray(d.f);if(net.mode=='pvp')P.pos.addScaledVector(P.pos.clone().sub(f).setY(0).normalize(),1);hurt(d.n,f);if(R.xr.isPresenting)xrH.forEach(buzz)}
   if(d.t=='fx'){if(net.host)send(d,c);const a=V().fromArray(d.a),to=a.clone().addScaledVector(V().fromArray(d.d),d.len);streak(a,to,.12,VTINT[d.pw]||0xffffff,.35)}
   if(d.t=='score'){score=d.s;round_(d.msg)}})}
 const localDamage=damage;damage=(e,n,from,f)=>{if(net&&!net.host){send({t:'dmg',id:e.id,n});bleed(e.b.pts[1].p,10);return}localDamage(e,n,from,f)};
 // attacks: show them to everyone, and hit players in a duel
 function attack(from,dir,len,dmg,wide){if(!net||!from)return;send({t:'fx',a:from.toArray(),d:dir.toArray(),len,pw:power});if(net.mode!='pvp')return;
- for(const[id,p]of Object.entries(net.players)){const v=p.b.pts[1].p.clone().sub(from),along=v.dot(dir);if(along>-.3&&along<len+.5&&v.addScaledVector(dir,-along).length()<wide)send({t:'hurt',to:net.host?id:'host',n:dmg,f:P.pos.toArray()})}}
+ if(len==2.3){from=P.pos.clone();from.y+=1.3;dir=fwd()}
+ for(const[id,p]of Object.entries(net.players)){if(p.down)continue;const top=p.b.pts[0].p;
+  for(let k=0;k<=6;k++){const at=p.pos.clone().lerp(top,k/6),v=at.clone().sub(from),along=v.dot(dir);
+   if(along>-.4&&along<len+.5&&v.addScaledVector(dir,-along).length()<wide){send({t:'hurt',to:net.host?id:'host',n:dmg,f:P.pos.toArray()});bleed(at,20);break}}}}
 shoot=(f=>(from,dir,big)=>{if(down)return;f(from,dir,big);attack(from,dir,25,big?40:14,.7)})(shoot);
 vrPunch=(f=>(h,i)=>{if(down)return;f(h,i);if(net&&h.speed>1.5&&!(h.pvpT>clock)){h.pvpT=clock+.5;attack(hands[i].getWorldPosition(V()),fwd(),.3,12,.45)}})(vrPunch);
 hit=(f=>function(){if(down)return;const ok=punch<=0&&playing;f.apply(this,arguments);if(ok)attack(cam.position.clone(),look(),2.3,12,.8)})(hit);
