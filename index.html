@@ -888,7 +888,7 @@ async function enterVR(){
   rig.add(fists);hands.forEach(h=>{h.scale.setScalar(.7);h.children[0].visible=false});hands[1].add(blade);
   fingers.flat().forEach(m=>m.visible=true);hpBar.visible=true;
   s.addEventListener('end',()=>{cam.add(fists);cam.add(blade);hands.forEach(h=>{h.scale.setScalar(1);h.quaternion.identity();h.visible=h.children[0].visible=true});
-   extras.forEach(m=>m.visible=false);you.visible=vrBoard.visible=vrWheel.visible=shieldUp=false;drop(0);bolts.splice(0).forEach(b=>scene.remove(b.m));keys={};mainMenu()});
+   extras.forEach(m=>m.visible=false);pad.visible=you.visible=vrBoard.visible=vrWheel.visible=shieldUp=false;drop(0);bolts.splice(0).forEach(b=>scene.remove(b.m));keys={};mainMenu()});
  }catch(e){const m=$('vrmsg');if(m)m.textContent='VR could not start. Open this over HTTPS in a headset browser.'}
 }
 const go=p=>()=>{page=p},vrBack=['Back',go('main')];
@@ -897,17 +897,18 @@ function vrRows(){
  if(page=='arena')return Object.keys(MAPS).map(k=>[k+(k==userMap?' ✓':''),()=>{userMap=k;loadMap(k);if(power)start();page='main'}]).concat([vrBack]);
  if(page=='dex'){const k=Object.keys(KINDS).filter(k=>killed[k]);return(k.length?k.map(k=>[`${KINDS[k].name}: ${KINDS[k].hp} HP, ${KINDS[k].dmg} dmg`]):[['Kill a demon to add it']]).concat([vrBack])}
  if(page=='settings')return[['Turning: '+(S.vrturn?'Smooth':'Snap 45°'),()=>{S.vrturn^=1;apply()}],
-  ['Blood & gore: '+(['Off','Low','Medium','High','Extreme'][[0,.3,.7,1,1.6].indexOf(S.gore)]||S.gore),()=>{const v=[0,.3,.7,1,1.6];S.gore=v[(v.indexOf(S.gore)+1)%5];apply()}],['VR controls',go('controls')],vrBack];
- if(page=='controls')return['Left stick: move | Right stick: turn','Stick up or A: jump | B: dash','Swing: punch | R trigger: bolt','L trigger: shield | R grip: grab/charge','X: ability | X + trigger: next','A + trigger: ability 3 | Hold Y: wheel','L grip + R stick: switch power','Both hands up: ultimate'].map(t=>[t]).concat([['Back',go('settings')]]);
+  ['Blood & gore: '+(['Off','Low','Medium','High','Extreme'][[0,.3,.7,1,1.6].indexOf(S.gore)]||S.gore),()=>{const v=[0,.3,.7,1,1.6];S.gore=v[(v.indexOf(S.gore)+1)%5];apply()}],['Change Username',()=>{draft=myName;page='name'}],['VR controls',go('controls')],vrBack];
+ if(page=='controls')return['Left stick: move | Right stick: turn','Stick up or A: jump | B: dash','Swing: punch | R trigger: bolt','L trigger: shield | R grip: grab/charge','X: ability (Sandbox: spawner)','A + trigger: ability 3 | Hold Y: wheel','L grip + R stick: switch power','Both hands up: ultimate'].map(t=>[t]).concat([['Back',go('settings')]]);
  if(page=='mp')return Object.entries(MODES).map(([k,n])=>['Host '+n,()=>host(k)]).concat([['Join room',go('join')],vrBack]);
+ if(page=='name')return nameKeys();
  if(page=='join')return keys_().concat([[typed||'____'],['Back',go('mp')]]);
- const extra=[['Mode: '+mode,()=>{mode={survival:'waves',waves:'sandbox'}[mode]||'survival'}],['Multiplayer',go('mp')],['Settings',go('settings')],['Demon Index',go('dex')],['Arena select',go('arena')]];
+ const extra=[['Mode: '+mode,()=>{mode={survival:'waves',waves:'sandbox'}[mode]||'survival'}],['Multiplayer',go('mp')],['Settings',go('settings')],['Demon Index',go('dex')],['Arena select',go('arena')]].filter(r=>!net||(!r[0].startsWith('Mode')&&(net.host||r[0]!='Arena select')));
  if(power)return[['Resume',resume],...extra,['Change power',()=>start()]];
  return POWERS.map((p,i)=>[PNAMES[i],()=>pick(p)]).concat(extra);
 }
 function vrMenu(head,dir){
- if(playing){if(!tablet){vrBoard.visible=false;boardKey=''}page='main';return}
- const rows=vrRows(),key=rows.map(r=>r[0]).join(),g=vrBoard.g,cols=page=='join'?6:1,w=512/cols,h=Math.min(80,512/Math.ceil(rows.length/cols));
+ if(playing){vrBoard.visible=false;boardKey='';page='main';return}
+ const rows=vrRows(),key=rows.map(r=>r[0]).join(),g=vrBoard.g,cols=page=='join'||page=='name'?6:1,w=512/cols,h=Math.min(80,512/Math.ceil(rows.length/cols));
  if(key!=boardKey){if(!vrBoard.visible){vrBoard.position.copy(head).addScaledVector(dir.clone().setY(0).normalize(),1.5);vrBoard.lookAt(head);vrBoard.updateMatrixWorld()}
   boardKey=key;g.clearRect(0,0,512,512);g.textAlign='center';g.textBaseline='middle';
   rows.forEach(([n],i)=>{g.fillStyle='#151a30';const x=i%cols*w,y=Math.floor(i/cols)*h;g.fillRect(x+4,y+3,w-8,h-6);g.fillStyle='#ffd84a';g.font=`bold ${Math.min(34,h*.5)}px sans-serif`;g.fillText(n,x+w/2,y+h/2,w-12)});vrBoard.t.needsUpdate=true}
@@ -979,18 +980,19 @@ function vrFrame(dt,frame){
   const fist=h.down[0]||h.down[1]||h.speed>1;fingers[i].forEach(f=>{f.position.y=fist?-.07:0;f.position.z=fist?-.08:-.15;f.rotation.x=fist?-1.5:0})});
  const[L,Rt]=xrH,is=(h,k)=>!!h.down[k],press=(h,k)=>is(h,k)&&!h.prev[k],rel=(h,k)=>!is(h,k)&&!!h.prev[k];
  shieldUp=false;shield.visible=vrOrb.visible=false;
- if(vrBoard.visible&&!playing){vrBoard.scale.setScalar(1);keys.Space=0;wheel=null;vrWheel.visible=false;
-  if(press(Rt,0)&&at[1]){const x=new T.Raycaster(at[1],aim[1]).intersectObject(vrBoard)[0];if(x){const rows=vrRows(),cols=page=='join'?6:1,r=rows[Math.floor((1-x.uv.y)*512/Math.min(80,512/Math.ceil(rows.length/cols)))*cols+Math.floor(x.uv.x*cols)];if(r&&r[1]){r[1]();boardKey='';buzz(Rt)}}}
+ if(vrBoard.visible){pad.visible=false;keys.Space=0;wheel=null;vrWheel.visible=false;
+  if(press(Rt,0)&&at[1]){const x=new T.Raycaster(at[1],aim[1]).intersectObject(vrBoard)[0];if(x){const rows=vrRows(),cols=page=='join'||page=='name'?6:1,r=rows[Math.floor((1-x.uv.y)*512/Math.min(80,512/Math.ceil(rows.length/cols)))*cols+Math.floor(x.uv.x*cols)];if(r&&r[1]){r[1]();boardKey='';buzz(Rt)}}}
   return}
  if(press(L,12)||press(L,3)){wheel=null;vrWheel.visible=false;keys.Space=0;drop(0);pause();return}
- if(me||!playing){drop(0);keys.Space=0;wheel=null;vrWheel.visible=false;return}
+ if(me||!playing){pad.visible=false;drop(0);keys.Space=0;wheel=null;vrWheel.visible=false;return}
  moveBolts(dt);
- xT=is(L,4)&&mode=='sandbox'&&!net?xT+dt:0;if(xT>.5&&xT-dt<=.5){tablet=!tablet;xUsed=true;boardKey=''}
- if(tablet&&mode=='sandbox'&&at[0]){const rows=sbItems(),g=vrBoard.g,h=512/rows.length,key=rows.map(r=>r[0]).join();
-  if(key!=boardKey){boardKey=key;g.clearRect(0,0,512,512);g.textAlign='center';g.textBaseline='middle';g.font='bold 30px sans-serif';rows.forEach(([n],i)=>{g.fillStyle='#151a30';g.fillRect(6,i*h+2,500,h-4);g.fillStyle='#ffd84a';g.fillText(n,256,i*h+h/2)});vrBoard.t.needsUpdate=true}
-  vrBoard.visible=true;vrBoard.scale.setScalar(.4);vrBoard.position.copy(at[0]).y+=.3;vrBoard.lookAt(cam.position);vrBoard.updateMatrixWorld();rays[1].visible=true;
-  if(press(Rt,0)&&at[1]){const x=new T.Raycaster(at[1],aim[1]).intersectObject(vrBoard)[0];if(x){rows[Math.floor((1-x.uv.y)*rows.length)]?.[1]();buzz(Rt);return}}}
- else if(vrBoard.scale.x<1){tablet=false;vrBoard.visible=false;vrBoard.scale.setScalar(1);boardKey=''}
+ // sandbox spawner: fixed to the left wrist, X toggles, right laser + trigger clicks
+ const sandbox=mode=='sandbox'&&!net;let onPad=false;
+ if(sandbox&&press(L,4)){tablet=!tablet;buzz(L)}
+ pad.visible=sandbox&&tablet&&!!at[0];
+ if(pad.visible){drawPad();pad.updateMatrixWorld(true);rays[1].visible=!!at[1];
+  const x=at[1]&&new T.Raycaster(at[1],aim[1]).intersectObject(pad)[0];onPad=!!x;
+  if(x&&press(Rt,0)){const rows=sbItems(),r=rows[Math.min(rows.length-1,Math.floor((1-x.uv.y)*rows.length))];r[1]();padKey='';buzz(Rt)}}
  const volt=power=='volt',trig=is(L,0)||is(Rt,0),trigNew=press(L,0)||press(Rt,0),
   raised=at[0]&&at[1]&&at.every(p=>p.y>cam.position.y+.15),squeeze=is(L,0)&&is(Rt,0)&&is(L,1)&&is(Rt,1);
  if(raised||squeeze){if(!ult){ult=true;cast(3);xrH.forEach(buzz)}wheel=null;vrWheel.visible=false;xUsed=true;charge=0;keys.Space=0;return}
@@ -1003,7 +1005,7 @@ function vrFrame(dt,frame){
   drawWheel();
   if(!is(L,wheel.type=='cast'?5:1)){const{type,sel}=wheel;wheel=null;vrWheel.visible=false;if(sel>=0){if(type=='cast')cast(sel);else if(POWERS[sel]!=power){drop(0);pick(POWERS[sel])}}}
  }
- if(press(L,4))xUsed=false;
+ if(press(L,4))xUsed=sandbox;
  if(is(L,4)&&!xUsed&&trig){cast(volt?2:1);xUsed=true}
  if(rel(L,4)&&!xUsed){cast(volt?1:0);xUsed=true}
  if((press(Rt,4)&&trig)||(is(Rt,4)&&trigNew))cast(2);
@@ -1011,7 +1013,7 @@ function vrFrame(dt,frame){
  if(press(Rt,5)){if(volt)cast(0);else keys.KeyQ=1}
  const modifier=is(L,4)||is(Rt,4)||!!wheel;
  shieldUp=shield.visible=is(L,0)&&!modifier;
- if(press(Rt,0)&&!modifier&&!(tablet&&vrBoard.visible)&&at[1]&&!hold[0]&&!hold[1]){if(sword)slash();else if(!(Rt.cool>clock)){Rt.cool=clock+.35;shoot(at[1],aim[1]);buzz(Rt)}}
+ if(press(Rt,0)&&!modifier&&!onPad&&at[1]&&!hold[0]&&!hold[1]){if(sword)slash();else if(!(Rt.cool>clock)){Rt.cool=clock+.35;shoot(at[1],aim[1]);buzz(Rt)}}
  grips(dt,at,press,is);
  if(!wheel)xrH.forEach((h,i)=>{if(at[i])vrPunch(h,i)});
 }
@@ -1046,38 +1048,51 @@ ai=(f=>(e,to,l,dt)=>{if(net&&!net.host)return;const slow=R.xr.isPresenting&&e.ki
  f(e,to,l,dt*slow)})(ai);
 // sandbox
 director=(f=>dt=>{if(net&&(!net.host||net.mode=='pvp'))return;if(mode!='sandbox')return f(dt);mode='survival';spawnT=1e9;f(dt);mode='sandbox'})(director);
-pick=(f=>p=>{f(p);if(mode=='sandbox'||(net&&(!net.host||net.mode=='pvp'))){foes.forEach(e=>scene.remove(e.b.g));foes=[];queue=[];wave=0}sbUI()})(pick);
+pick=(f=>p=>{f(p);tablet=mode=='sandbox';if(mode=='sandbox'||(net&&(!net.host||net.mode=='pvp'))){foes.forEach(e=>scene.remove(e.b.g));foes=[];queue=[];wave=0}sbUI()})(pick);
 function summon(k){spawn(k);const e=foes[foes.length-1];e.pos.copy(P.pos).addScaledVector(fwd(),6);collide(e.pos,.45,0)}
 const sbItems=()=>[...Object.keys(KINDS).map(k=>[KINDS[k].name,()=>summon(k)]),['Clear all',()=>{foes.forEach(e=>scene.remove(e.b.g));foes=[];hold.fill(null);thrown.length=0}],['No cooldowns: '+(infinite?'on':'off'),()=>{infinite=!infinite;sbUI()}]];
 const box_=css=>{const d=document.createElement('div');d.style.cssText='position:fixed;z-index:9;color:#ffd84a;font:700 16px sans-serif;text-align:center;'+css;document.body.append(d);return d};
-const sb=box_('left:8px;top:90px;display:flex;flex-direction:column;gap:4px'),room=box_('left:0;right:0;top:6px;pointer-events:none;font-size:22px'),mp=box_('inset:0;background:#0b0e1cf5;display:none;overflow:auto;padding:20px');
+const sb=box_('left:8px;top:96px;display:flex;flex-direction:column;gap:4px'),room=box_('left:0;right:0;top:6px;pointer-events:none;font-size:22px'),mp=box_('inset:0;background:#0b0e1cf5;display:none;overflow:auto;padding:20px');
 function btns(el,items){for(const[n,f]of items){const b=document.createElement('button');b.textContent=n;b.onclick=f;el.append(b)}}
+const pad=canvasPlane(.45);pad.visible=false;hands[0].add(pad);pad.position.set(0,.42,.08);pad.rotation.x=-.5;let padKey='';
+function drawPad(){const rows=sbItems(),key=rows.map(r=>r[0]).join();if(key==padKey)return;padKey=key;const g=pad.g,h=512/rows.length;g.clearRect(0,0,512,512);g.textAlign='center';g.textBaseline='middle';g.font='bold 34px sans-serif';
+ rows.forEach(([n],i)=>{g.fillStyle='#151a30';g.fillRect(6,i*h+2,500,h-4);g.fillStyle='#ffd84a';g.fillText(n,256,i*h+h/2)});pad.t.needsUpdate=true}
 function sbUI(){sb.innerHTML='';if(mode=='sandbox'&&power&&!R.xr.isPresenting)btns(sb,sbItems())}
 modes=(f=>()=>{f();$('menu').insertAdjacentHTML('beforeend','<button onclick="chooseMode(\'sandbox\')">Sandbox'+(mode=='sandbox'?' ✓':'')+'</button><p>Spawn any demon yourself. Press P to reach the spawn buttons.</p>')})(modes);
 menu=(f=>(t,h)=>{f(t,h);const m=$('menu');if(!power&&t!='Settings')m.insertAdjacentHTML('beforeend','<button onclick="mpMenu()">Multiplayer</button>');sbUI()})(menu);
 // multiplayer (PeerJS, host is authoritative for demons)
 const MODES={coop:'Co-Op',survival:'Survival',pvp:'1v1 PvP'};let down=false,revT=0,sendT=0,nid=0,score={};
+let myName='';try{myName=localStorage.getItem('ds-name')||''}catch(e){}
+const nameEl=box_('left:12px;top:68px;pointer-events:none;text-shadow:0 1px 3px #000');
+function setName(n){myName=n.slice(0,12)||'Player'+(1000+Math.random()*9000|0);nameEl.textContent=myName;try{localStorage.setItem('ds-name',myName)}catch(e){}}
+setName(myName);
+function nameTag(parent){const c=document.createElement('canvas');c.width=512;c.height=96;const t=new T.CanvasTexture(c),m=new T.Sprite(new T.SpriteMaterial({map:t,depthTest:false,depthWrite:false,fog:false,toneMapped:false}));
+ m.renderOrder=998;parent.add(m);m.set=n=>{if(m.text===n)return;m.text=n;const g=c.getContext('2d');g.clearRect(0,0,512,96);g.font='bold 58px sans-serif';g.textAlign='center';g.textBaseline='middle';g.lineWidth=8;g.strokeStyle='#000';g.strokeText(n,256,48,500);g.fillStyle='#fff';g.fillText(n,256,48,500);t.needsUpdate=true};return m}
+const myTag=nameTag(hands[0]);myTag.position.set(0,.2,0);myTag.scale.set(.32,.06,1);myTag.visible=false;
+let draft='';
+const nameKeys=()=>[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'].map(c=>[c,()=>{if(draft.length<12)draft+=c}]).concat([['⌫',()=>{draft=draft.slice(0,-1)}],['Clear',()=>{draft=''}],['Save',()=>{setName(draft);page='settings'}],['Back',go('settings')],[draft||'____']]);
+chooseMode=(f=>k=>{if(net)return call('The host picks the mode');f(k)})(chooseMode);
 function mpMenu(){mp.style.display='block';mp.innerHTML='<h2>Multiplayer</h2>';btns(mp,Object.entries(MODES).map(([k,n])=>['Host '+n,()=>host(k)]));
  const d=document.createElement('div');d.innerHTML='<h3 id="code">Code: '+typed+'</h3>';mp.append(d);btns(d,keys_().map(([n,f])=>[n,f]));btns(mp,[['Leave room',leave],['Close',()=>mp.style.display='none']])}
 const keys_=()=>[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c=>[c,()=>type_(typed+c)]).concat([['⌫',()=>type_(typed.slice(0,-1))],['Join',()=>join(typed)]]);
 function type_(v){typed=v.slice(0,4);const c=$('code');if(c)c.textContent='Code: '+typed}
 function say(t){room.textContent=t}
-function begin(m,isHost,peer){net={mode:m,host:isHost,peer,players:{},conns:[]};mode=m=='coop'?'waves':'survival';mp.style.display='none';page='main';start()}
+function begin(m,isHost,peer,hostMap){net={mode:m,host:isHost,peer,players:{},conns:[],map:hostMap,prevMap:userMap};userMap=hostMap||userMap;loadMap(userMap);mode=m=='coop'?'waves':'survival';mp.style.display='none';page='main';start()}
 function host(m){if(!window.Peer)return say('PeerJS did not load');leave();const code=[0,0,0,0].map(()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.random()*24|0]).join(''),peer=new Peer('dsv5-'+code);
  begin(m,true,peer);say('Room '+code+' · '+MODES[m]);peer.on('error',e=>say('Network error: '+e.type));
- peer.on('connection',c=>{c.on('open',()=>{if(net.mode=='pvp'&&net.conns.length)return c.close();net.conns.push(c);c.send({t:'hi',m:net.mode,id:c.peer});wire(c)})})}
+ peer.on('connection',c=>{c.on('open',()=>{if(net.mode=='pvp'&&net.conns.length)return c.close();net.conns.push(c);c.send({t:'hi',m:net.mode,map:userMap,id:c.peer});wire(c)})})}
 function join(code){if(!window.Peer||code.length<4)return;leave();const peer=new Peer();say('Joining '+code+'…');
- peer.on('error',e=>say('Could not join: '+e.type));peer.on('open',()=>{const c=peer.connect('dsv5-'+code,{reliable:true});c.on('data',function first(d){if(d.t!='hi')return;c.off('data',first);begin(d.m,false,peer);net.conns=[c];net.id=d.id;say('Room '+code+' · '+MODES[d.m]);wire(c)})})}
-function leave(){if(!net)return;Object.values(net.players).forEach(p=>scene.remove(p.b.g));net.peer.destroy();net=null;down=false;score={};say('')}
+ peer.on('error',e=>say('Could not join: '+e.type));peer.on('open',()=>{const c=peer.connect('dsv5-'+code,{reliable:true});c.on('data',function first(d){if(d.t!='hi')return;c.off('data',first);begin(d.m,false,peer,d.map);net.conns=[c];net.id=d.id;say('Room '+code+' · '+MODES[d.m]);wire(c)})})}
+function leave(){if(!net)return;Object.values(net.players).forEach(p=>scene.remove(p.b.g));net.peer.destroy();userMap=net.prevMap;net=null;down=false;score={};say('')}
 const send=(m,not)=>net&&net.conns.forEach(c=>c!==not&&c.open&&c.send(m));
-function avatar(c){const b=body(0x2f5fb3);hero(b);const bar=sprite(new T.SpriteMaterial({color:0x44ee55}),1,b.g),orbs=[0,1].map(()=>mesh(ball,shine(0xffffff,.8),0,0,0,.09,.09,.09,b.g));return{b,bar,orbs,pos:V(),down:0,c}}
+function avatar(c){const b=body(0x2f5fb3);hero(b);const bar=sprite(new T.SpriteMaterial({color:0x44ee55}),1,b.g),orbs=[0,1].map(()=>mesh(ball,shine(0xffffff,.8),0,0,0,.09,.09,.09,b.g)),tag=nameTag(b.g);tag.scale.set(1.2,.22,1);bar.material.depthTest=false;bar.renderOrder=998;return{b,bar,orbs,tag,pos:V(),down:0,c}}
 function wire(c){c.on('close',()=>{if(!net)return;const p=net.players[c.peer];if(p){scene.remove(p.b.g);delete net.players[c.peer]}net.conns=net.conns.filter(x=>x!==c);if(!net.host){leave();say('Host left')}});
  c.on('data',d=>{if(!net)return;
   if(d.t=='s'){const id=d.id||c.peer;if(net.host){d.id=id;send(d,c)}const p=net.players[id]||(net.players[id]=avatar(c));
    if(net.host&&net.mode=='pvp'&&d.down&&!p.down)point('Host');p.pos.fromArray(d.p);p.down=d.down;pose(p.b,p.pos,d.yaw+Math.PI,0);
    if(d.vr)d.vr.forEach((a,i)=>p.b.pts[[0,3,4][i]].p.fromArray(a));if(d.down)p.b.pts.forEach(q=>q.p.y=p.pos.y+(q.p.y-p.pos.y)*.3);draw(p.b);
-   p.orbs.forEach((o,i)=>{o.position.copy(p.b.pts[3+i].p);o.material.color.set(VTINT[d.pw]||0xffffff)});p.bar.position.copy(p.b.pts[0].p).y+=.5;p.bar.scale.set(Math.max(.01,d.hp/100),.08,1)}
-  if(d.t=='w'&&!net.host){const ids=new Set();for(const[id,k,x,y,z,yw,dead]of d.d){ids.add(id);let e=foes.find(f=>f.id==id);if(!e){if(dead)continue;spawn(k);e=foes[foes.length-1];e.id=id;e.pos.set(x,y,z)}
+   p.orbs.forEach((o,i)=>{o.position.copy(p.b.pts[3+i].p);o.material.color.set(VTINT[d.pw]||0xffffff)});p.bar.position.copy(p.b.pts[0].p).y+=.5;p.tag.set(String(d.nm||'Player').slice(0,12));p.tag.position.copy(p.bar.position).y+=.2;p.bar.scale.set(Math.max(.01,d.hp/100),.08,1)}
+  if(d.t=='w'&&!net.host){net.map=d.map;const ids=new Set();for(const[id,k,x,y,z,yw,dead]of d.d){ids.add(id);let e=foes.find(f=>f.id==id);if(!e){if(dead)continue;spawn(k);e=foes[foes.length-1];e.id=id;e.pos.set(x,y,z)}
      if(dead&&!e.dead)localDamage(e,999,P.pos,.1);else if(!e.dead&&!e.held){e.pos.set(x,y,z);e.yaw=yw}}
     foes=foes.filter(e=>{if(ids.has(e.id))return true;scene.remove(e.b.g);return false})}
   if(d.t=='dmg'&&net.host){const e=foes.find(f=>f.id==d.id);if(e)damage(e,d.n,net.players[c.peer]?.pos||P.pos,.12)}
@@ -1096,7 +1111,9 @@ hurt=(f=>(n,from,...a)=>{if(!net)return f(n,from,...a);if(down)return;if(P.hp<=n
 function revive(){down=false;P.hp=net&&net.mode=='coop'&&revT>=3?50:100;revT=0}
 function point(winner){score[winner]=(score[winner]||0)+1;const won=score[winner]>=2,msg=winner+(won?' wins the match ':' takes the round ')+(score.Host||0)+'-'+(score.Guest||0);send({t:'score',s:score,msg});round_(msg);if(won)score={}}
 function round_(msg){call(msg);say(msg);setTimeout(()=>{if(net&&P){revive();P.pos.set(0,0,net.host?15:-15)}},2500)}
-function netFrame(dt){if(infinite&&mode=='sandbox')cd=[0,0,0,0];fly(dt);if(!net||!P||!power)return;
+function netFrame(dt){myTag.set(myName);myTag.visible=R.xr.isPresenting&&!!power;
+ if(net&&!net.host&&net.map&&(userMap!=net.map||map!=net.map)){userMap=net.map;loadMap(map=net.map);if(P)P.pos.set(0,0,-15)}
+ if(infinite&&mode=='sandbox')cd=[0,0,0,0];fly(dt);if(!net||!P||!power)return;
  const others=Object.values(net.players);
  if(down){if(net.last)P.pos.copy(net.last);if(net.mode=='pvp'){if(net.host&&!net.scored){net.scored=true;point('Guest')}}
   else{if(net.mode=='coop'&&others.some(p=>!p.down&&p.pos.distanceTo(P.pos)<2.2)){revT+=dt;if(revT>=3)revive()}else revT=0;if(others.every(p=>p.down)){revT=0;revive()}}}
@@ -1104,9 +1121,9 @@ function netFrame(dt){if(infinite&&mode=='sandbox')cd=[0,0,0,0];fly(dt);if(!net|
  net.last=P.pos.clone();
  if((sendT-=dt)>0)return;sendT=.066;
  const vr=R.xr.isPresenting?[cam.position,...hands.map(h=>h.getWorldPosition(V()))].map(v=>v.toArray()):null;
- send({t:'s',id:net.host?'host':undefined,p:P.pos.toArray(),yaw,pw:power,hp:P.hp,down,vr});
- if(net.host)send({t:'w',d:foes.map(e=>[e.id||(e.id=++nid),e.kind,e.pos.x,e.pos.y,e.pos.z,e.yaw,!!e.dead])})}
-function loop(now,frame){fpsN++;const dt=Math.min(.033,Math.max(0,(now-last)/1000||0));last=now;sky(dt);fists.visible=!!power&&!me;$('menu').classList.toggle('main',!power);document.body.classList.toggle('play',playing&&!me);if(P){if(playing||(me&&power))update(dt);else if(!power){if(!R.xr.isPresenting)attract(dt);foes.forEach(e=>{pose(e.b,e.pos,0,0);draw(e.b)})}hud()}if(frame&&R.xr.isPresenting)vrFrame(dt,frame);netFrame(dt);R.render(scene,R.xr.isPresenting?vcam:cam)}
+ send({t:'s',nm:myName,id:net.host?'host':undefined,p:P.pos.toArray(),yaw,pw:power,hp:P.hp,down,vr});
+ if(net.host)send({t:'w',map,d:foes.map(e=>[e.id||(e.id=++nid),e.kind,e.pos.x,e.pos.y,e.pos.z,e.yaw,!!e.dead])})}
+function loop(now,frame){fpsN++;const dt=Math.min(.033,Math.max(0,(now-last)/1000||0));last=now;sky(dt);fists.visible=!!power&&!me;$('menu').classList.toggle('main',!power);document.body.classList.toggle('play',playing&&!me);if(P){if(playing||(me&&power))update(dt);else if(!power){if(!R.xr.isPresenting&&!net)attract(dt);foes.forEach(e=>{pose(e.b,e.pos,0,0);draw(e.b)})}hud()}if(frame&&R.xr.isPresenting)vrFrame(dt,frame);netFrame(dt);R.render(scene,R.xr.isPresenting?vcam:cam)}
 R.setAnimationLoop(loop);
 start();
 menu('Demon Smite','<p>WASD to move, mouse to look, space to jump.<br>Q to dash, Z X C V for abilities, click or F punches (or swings the sword), P pauses.</p><button onclick="start()">Load in</button>');
